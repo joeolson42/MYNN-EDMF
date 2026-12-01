@@ -54,7 +54,7 @@ module module_bl_mynnedmf_tests
         restart_in, t_start_in, t_end_in, u, v, th, qv, qc, qi,                            &
         rublten, rvblten, rthblten, rqvblten, rqcblten, rqiblten,                          &
         qc_bl, qi_bl, cldfra_bl, el_pbl, qke, qsq, tsq, cov,                               &
-        sh, sm, qke_adv, pblh)       
+        sh, sm, qke_adv, pblh, bl_mynn_sa3dtke, dx_in)       
         
         implicit none
         
@@ -106,6 +106,12 @@ module module_bl_mynnedmf_tests
                                                                         sh,sm,qke_adv
         real, dimension(:,:), allocatable, intent(inout),  optional :: pblh
         logical :: is_warm_start
+
+        ! --- optional scale-aware 3D-TKE test configuration ---
+        integer, intent(in), optional :: bl_mynn_sa3dtke
+        real,    intent(in), optional :: dx_in
+        integer :: sa3dtke
+        real, allocatable :: def_2(:,:,:), def_3(:,:,:), dku3d_h(:,:,:), dku3d_e(:,:,:)
 
         ! 2D arrays
         real, allocatable :: xland(:,:), ps(:,:), ts(:,:), qsfc(:,:), ust(:,:), ch(:,:),            &
@@ -216,6 +222,9 @@ module module_bl_mynnedmf_tests
         kde = nz
         delt = 18.
         dxc = 3000.
+        if (present(dx_in)) dxc = dx_in
+        sa3dtke = 0
+        if (present(bl_mynn_sa3dtke)) sa3dtke = bl_mynn_sa3dtke
 
         ! allocate(time(nt))
         allocate(character(len=19) :: time(nt))        
@@ -424,6 +433,16 @@ module module_bl_mynnedmf_tests
                                   start=[1,1,t], count=[1,1,1])
 
             dx2d = dxc
+
+            ! idealized dynamical-core input for the scale-aware 3D-TKE option
+            if (.not. allocated(def_2)) then
+                allocate(def_2(ims:ime, kms:kme, jms:jme), def_3(ims:ime, kms:kme, jms:jme))
+                allocate(dku3d_h(ims:ime, kms:kme, jms:jme), dku3d_e(ims:ime, kms:kme, jms:jme))
+            endif
+            def_2   = 1.0e-6   ! horizontal deformation squared (s-2)
+            def_3   = 0.0      ! 3D TKE transport and pressure correlation (m2 s-3)
+            dku3d_h = 0.0
+            dku3d_e = 0.0
             
             ! Read 3D for this timestep:(t,nz,1,1)
             status = nf90_inq_varid(ncid, "dz", varid)
@@ -570,6 +589,9 @@ module module_bl_mynnedmf_tests
                   bl_mynn_cloudmix     = bl_mynn_cloudmix    , bl_mynn_mixqt       = bl_mynn_mixqt      , &
                   bl_mynn_edmf_dd      = bl_mynn_edmf_dd     , bl_mynn_ess         = bl_mynn_ess        , &
                   bl_mynn_diags2d      = bl_mynn_diags2d     , bl_mynn_diags3d     = bl_mynn_diags3d    , &
+                  bl_mynn_sa3dtke      = sa3dtke             , def_2               = def_2              , &
+                  def_3                = def_3               , dku3d_h             = dku3d_h            , &
+                  dku3d_e              = dku3d_e             ,                                            &
 !#if(WRF_CHEM == 1)
                   mix_chem=mix_chem     , chem3d=chem3d         , vd3d=vd3d     , nchem=nchem           , &
                   ndvel=ndvel           ,                                                                 &
@@ -585,6 +607,18 @@ module module_bl_mynnedmf_tests
                         ' | Maxcldfra_pbl = ', maxcldfra_pbl(1,1)
             else
                 print '(A, I4, 1(A, F8.3))', 't =', t, ' | U = ', u_loc(1, 1, 1)
+            endif
+
+            if (sa3dtke == 1) then
+                if (any(dku3d_h(its:ite,kts:kte,jts:jte) < 0.0) .or. &
+                    any(dku3d_e(its:ite,kts:kte,jts:jte) < 0.0) .or. &
+                    any(qke_loc(its:ite,kts:kte,jts:jte) /= qke_loc(its:ite,kts:kte,jts:jte))) then
+                    print *, 'sa3dtke test FAIL: invalid horizontal diffusivity or tke'
+                    stop 1
+                endif
+                if (t == t_end) print '(A, 2(A, F10.3))', 'sa3dtke:', ' max dku3d_h = ',  &
+                    maxval(dku3d_h(its:ite,kts:kte,jts:jte)), ' max dku3d_e = ',            &
+                    maxval(dku3d_e(its:ite,kts:kte,jts:jte))
             endif
             
         enddo
@@ -693,6 +727,7 @@ module module_bl_mynnedmf_tests
         end if
 
         deallocate(time)
+        if (allocated(def_2)) deallocate(def_2, def_3, dku3d_h, dku3d_e)
         
         ! deallocate 2D arrays
         deallocate(xland,ps,ts,qsfc,ust,ch,hfx,qfx,wspd,znt,uoce,voce,                &

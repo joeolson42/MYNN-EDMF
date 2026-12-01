@@ -41,6 +41,9 @@
 ! *        production terms for the turbulent quantities.              *
 ! *     8. mym_predict                                                 *
 ! *        predicts the turbulent quantities at the next step.         *
+! *    (-) sa3dtke_partition, sa3dtke_mixing (bl_mynn_sa3dtke=1 only)  *
+! *        scale-aware 3D-TKE blending with LES diffusivities and      *
+! *        horizontal diffusivities for the dynamical core.            *
 ! *                                                                    *
 ! *             call mym_initialize                                    *
 ! *                  |                                                 *
@@ -206,7 +209,10 @@ contains
              bl_mynn_edmf       , bl_mynn_edmf_mom  , bl_mynn_edmf_tke  , &
              bl_mynn_mixscalars , bl_mynn_mixaerosols,bl_mynn_mixnumcon , &
              bl_mynn_diags3d    , bl_mynn_cloudmix  , bl_mynn_mixqt     , &
-             bl_mynn_edmf_dd    ,                                         &
+             bl_mynn_edmf_dd    , bl_mynn_sa3dtke   ,                     &
+             !scale-aware 3D-TKE input/output
+             def2_1             , def3_1            ,                     &
+             dku3d_h1           , dku3d_e1          ,                     &
              !3d emdf output
              edmf_a1            , edmf_w1           , edmf_qt1          , &
              edmf_thl1          , edmf_ent1         , edmf_qc1          , &
@@ -242,6 +248,7 @@ contains
  integer, intent(in) :: bl_mynn_cloudmix
  integer, intent(in) :: bl_mynn_mixqt
  integer, intent(in) :: bl_mynn_ess
+ integer, intent(in) :: bl_mynn_sa3dtke
  real(kind_phys), intent(in) :: bl_mynn_closure
 
  logical, intent(in) :: FLAG_QI,FLAG_QNI,FLAG_QC,FLAG_QNC,&
@@ -295,6 +302,16 @@ contains
        qwt1,qshear1,qbuoy1,qdiss1,dqke1
  real(kind_phys), dimension(kts:kte), intent(out)     ::            & !interface
        kh1,km1
+!scale-aware 3D-TKE: horizontal deformation squared (s-2), 3D TKE transport
+!and pressure correlation (m2 s-3) from the dynamical core (inputs), and 
+!horizontal eddy diffusivities for momentum and scalars/tke (m2 s-1; outputs)
+ real(kind_phys), dimension(kts:kte), intent(in)      ::            &
+       def2_1,def3_1
+ real(kind_phys), dimension(kts:kte), intent(out)     ::            &
+       dku3d_h1,dku3d_e1
+ real(kind_phys), dimension(kts:kte)                  :: diss_les1
+ real(kind_phys) :: pfl,pfnl,pftke,pdkh_sfc
+ logical :: sa3dtke
 !local
  real(kind_phys), dimension(kts:kte)                  ::            &
        qc_bl1_old,qi_bl1_old,cldfra_bl1_old,dummy1,dummy2,          &
@@ -684,6 +701,22 @@ contains
 !! components, respectively.
     call scale_aware(dx,pblh,psig_bl,psig_shcu)
 
+!>  - When bl_mynn_sa3dtke = 1, call sa3dtke_partition() to calculate the
+!! partition functions of the scale-aware 3D-TKE scheme. The nonlocal
+!! partition function replaces \f$P_{\sigma-shcu}\f$ to taper the mass flux.
+    sa3dtke   = (bl_mynn_sa3dtke == 1)
+    pfl       = one
+    pfnl      = one
+    pftke     = one
+    diss_les1 = zero
+    pdkh_sfc  = zero
+    dku3d_h1  = zero
+    dku3d_e1  = zero
+    if (sa3dtke) then
+       call sa3dtke_partition(kts,kte,dx,pblh,qke1,zw1,pfl,pfnl,pftke)
+       psig_shcu = pfnl
+    endif
+
     sqcg= zero   !ill-defined variable; qcg has been removed
     cpm=cp*(one + 0.84_kind_phys*max(sqv1(kts),1e-8_kind_phys))
     exnerg=(ps/p1000mb)**rcp
@@ -869,6 +902,11 @@ contains
        thv1(k)    =th1(k)*(one+p608*sqv1(k) - (qc_tot1(k)+qi_tot1(k)))
     enddo
 
+    !with the scale-aware 3D-TKE option, the scale-awareness of the local
+    !mixing is handled by blending with LES diffusivities (below), so the
+    !scale-aware reduction of the mixing length is turned off.
+    if (sa3dtke) psig_bl = one
+
     call mym_turbulence(                                 &
             &kts,kte,xland,bl_mynn_closure,ckmod,taue,   &
             &dz1, dx, zw1, pres1, ex1,                   &
@@ -892,6 +930,15 @@ contains
             &TKEprod_dn,TKEprod_up,                      &
             &spp_pbl,pattern_spp_pbl1                    )
 
+!>  - When bl_mynn_sa3dtke = 1, call sa3dtke_mixing() to blend the vertical
+!! eddy diffusivities with LES diffusivities, add TKE production from the
+!! horizontal deformation, and compute the horizontal eddy diffusivities.
+    if (sa3dtke) then
+       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thlv1,qke1,def2_1, &
+            &pfl,dfm1,dfh1,dfq1,pdk1,dku3d_h1,dku3d_e1,diss_les1, &
+            &pdkh_sfc,tke_budget,qSHEAR1,qBUOY1                             )
+    endif
+
 !>  - Call mym_predict() to solve TKE and 
 !! \f$\theta^{'2}, q^{'2}, and \theta^{'}q^{'}\f$
 !! for the following time step.
@@ -902,7 +949,8 @@ contains
             &qke1, tsq1, qsq1, cov1,                     &
             &s_aw1, s_awqke1, s_awqsq1,                  &
             &bl_mynn_edmf, bl_mynn_edmf_tke,             &
-            &qWT1, qDISS1, tke_budget, upwind            )
+            &qWT1, qDISS1, tke_budget, upwind,           &
+            &sa3dtke, pftke, diss_les1, def3_1, pdkh_sfc )
 
 !>  - Calculate the heating due to dissipation of TKE
 !! Set max dissipative heating rate to 7.2 K per hour and limit heating above 100 mb.
@@ -2987,7 +3035,8 @@ SUBROUTINE  mym_predict (kts,kte,                                     &
      &            qke, tsq, qsq, cov,                                 &
      &            s_aw1, s_awqke1, s_awqsq1,                          &
      &            bl_mynn_edmf, bl_mynn_edmf_tke,                     &
-     &            qWT1, qDISS1,tke_budget, upwind                     )
+     &            qWT1, qDISS1,tke_budget, upwind,                    &
+     &            sa3dtke, pftke, diss_les, src3d, pdkh_sfc           )
 
 !-------------------------------------------------------------------
   use module_bl_mynnedmf_common, only: qkemin,karman,sqfac,b1,b2,     &
@@ -3008,6 +3057,12 @@ real(kind_phys), intent(in)    :: flt, flq, pmz, phh
 real(kind_phys), intent(in)    :: ust, delt
 real(kind_phys), dimension(kts:kte), intent(inout) :: qke,tsq, qsq, cov
 real(kind_phys), dimension(kts:kte+1), intent(inout) :: s_awqke1,s_awqsq1,s_aw1
+!scale-aware 3D-TKE (bl_mynn_sa3dtke=1): partition function for the dissipation,
+!coefficient of the LES dissipation, 3D TKE transport source (m2 s-3), and
+!TKE production from horizontal deformation in the lowest layer (m2 s-3)
+logical, intent(in) :: sa3dtke
+real(kind_phys), intent(in) :: pftke, pdkh_sfc
+real(kind_phys), dimension(kts:kte), intent(in) :: diss_les, src3d
     
 !!  TKE budget  (Puhales, 2020, WRF 4.2.1)  << EOB 
 real(kind_phys), dimension(kts:kte), intent(out) :: qWT1, qDISS1
@@ -3103,6 +3158,20 @@ DO k = kts,kte-1
    rp(k) = pdk(k+1) + pdk(k)
 ENDDO
 bp(kte) = zero
+
+if (sa3dtke) then
+   !blend the MYNN dissipation with the LES (Deardorff 1980) dissipation,
+   !eps_les = diss_les*tke**1.5, and add the 3D TKE transport and pressure
+   !correlation from the dynamical core (src3d). Since qke = 2*tke, the
+   !qke dissipation coefficient is diss_les*sqrt(qke/2) and sources are doubled.
+   DO k = kts,kte-1
+      bp(k) = pftke*bp(k) + (one-pftke)*diss_les(k)*qkw(k)*sqrt(p5)
+      rp(k) = rp(k) + two*min(two*src3d(k), one)
+   ENDDO
+   !pdk(kts) was reset above to match the surface-layer similarity production,
+   !which cancels the horizontal deformation production at kts+1, so add it back.
+   rp(kts) = rp(kts) + two*pdkh_sfc
+endif
 
 ! Since df3q(kts)=0.0, a(1)=0.0 and b(1)=1.+dtz(k)*df3q(k+1)+bp(k)*delt.
 if (bl_mynn_edmf > 1) then
@@ -8392,6 +8461,192 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
     If(Psig_shcu < zero) Psig_shcu=zero
 
   END SUBROUTINE SCALE_AWARE
+
+! =====================================================================
+!>\ingroup gsd_mynn_edmf
+!! This subroutine computes the partition functions of the scale-aware
+!! 3D-TKE (SA-3D-TKE) option (bl_mynn_sa3dtke = 1), following Zhu et al.
+!! (FIU) as implemented in the GFS sa-TKE-EDMF (ccpp-physics commit 9c4545f).
+!! The ratio of the grid spacing to the scale of the energy-containing
+!! eddies, estimated from the TKE profile and the PBL height, is used to
+!! partition the local (pfl), nonlocal (pfnl), and TKE dissipation (pftke)
+!! components between their LES (subgrid) and mesoscale (fully
+!! parameterized) limits.
+  SUBROUTINE SA3DTKE_PARTITION(kts,kte,dx,pblh,qke,zw,pfl,pfnl,pftke)
+
+    use module_bl_mynnedmf_common, only: zero,one,p5,kind_phys
+
+    integer,         intent(in)  :: kts,kte
+    real(kind_phys), intent(in)  :: dx,pblh
+    real(kind_phys), dimension(kts:kte),   intent(in) :: qke
+    real(kind_phys), dimension(kts:kte+1), intent(in) :: zw
+    real(kind_phys), intent(out) :: pfl,pfnl,pftke
+
+    !coefficients of the partition functions (local, nonlocal, tke dissipation)
+    real(kind_phys), parameter :: cpl1 =0.280_kind_phys, cpl2 =0.870_kind_phys, &
+                                  cpl3 =0.913_kind_phys, cpl4 =0.153_kind_phys, &
+                                  cpl5 =0.278_kind_phys, cpl6 =0.720_kind_phys
+    real(kind_phys), parameter :: cpnl1=0.243_kind_phys, cpnl2=0.936_kind_phys, &
+                                  cpnl3=1.110_kind_phys, cpnl4=0.312_kind_phys, &
+                                  cpnl5=0.329_kind_phys, cpnl6=0.757_kind_phys
+    real(kind_phys), parameter :: cptke1=0.070_kind_phys, cptke2=0.142_kind_phys, &
+                                  cptke3=0.071_kind_phys
+    !minimum scale of the energy-containing eddies (m)
+    real(kind_phys), parameter :: esmax = 500._kind_phys
+
+    integer         :: k,l_tkemax,kscl
+    real(kind_phys) :: tkemax,scl,dxh
+
+    pfl   = one
+    pfnl  = one
+    pftke = one
+
+    !find the scale of the large eddies from the TKE profile (tke = qke/2)
+    tkemax   = zero
+    l_tkemax = kts
+    do k=kts,kte-1
+       if (p5*qke(k) >= tkemax) then
+          tkemax   = p5*qke(k)
+          l_tkemax = k
+       endif
+    enddo
+    kscl = min(kts+9,kte-1)
+    if (tkemax > zero) then
+       do k=l_tkemax,kte-1
+          if (p5*qke(k) - p5*tkemax > zero) kscl = k
+       enddo
+    endif
+    kscl = max(min(kscl,kte-10),kts)
+    scl  = max(zw(kscl+1),esmax)
+    dxh  = max(dx,one)/max(pblh,scl)
+
+    !partition function for local fluxes
+    pfl  = cpl1*(dxh**2 + cpl2*dxh**0.5_kind_phys - cpl3)/          &
+         &      (dxh**2 + cpl4*dxh**0.5_kind_phys + cpl5) + cpl6
+    pfl  = min(max(pfl,zero),one)
+    !partition function for nonlocal fluxes
+    pfnl = cpnl1*(dxh**2 + cpnl2*dxh**0.875_kind_phys - cpnl3)/     &
+         &       (dxh**2 + cpnl4*dxh**0.875_kind_phys + cpnl5) + cpnl6
+    pfnl = min(max(pfnl,zero),one)
+    !partition function for TKE dissipation
+    pftke= (dxh**2 + cptke1*dxh**(2._kind_phys/3._kind_phys))/        &
+         & (dxh**2 + cptke2*dxh**(2._kind_phys/3._kind_phys) + cptke3)
+    pftke= min(max(pftke,zero),one)
+
+  END SUBROUTINE SA3DTKE_PARTITION
+
+! =====================================================================
+!>\ingroup gsd_mynn_edmf
+!! This subroutine applies the scale-aware 3D-TKE (SA-3D-TKE) blending
+!! (bl_mynn_sa3dtke = 1). The vertical eddy diffusivities from the MYNN
+!! closure are blended with Deardorff (1980) LES-type diffusivities using
+!! the local partition function (pfl). Horizontal eddy diffusivities for
+!! momentum (dku3d_h) and for scalars/TKE (dku3d_e) are computed for use by
+!! the host dynamical core, and the TKE shear production from the
+!! horizontal deformation (def2) is added. The coefficient of the LES
+!! dissipation rate is also returned for use in mym_predict.
+!! All variables with suffix "i" or diffusivities are valid at the
+!! interfaces (kts+1:kte); dku3d_h, dku3d_e, and diss_les are output
+!! at the mass levels.
+  SUBROUTINE SA3DTKE_MIXING(kts,kte,dx,dz,u,v,thlv,qke,def2,    &
+       &            pfl,dfm,dfh,dfq,pdk,dku3d_h,dku3d_e,diss_les, &
+       &            pdkh_sfc,tke_budget,qSHEAR1,qBUOY1)
+
+    use module_bl_mynnedmf_common, only: gtr,zero,one,two,p5,kind_phys
+
+    integer,         intent(in)  :: kts,kte,tke_budget
+    real(kind_phys), intent(in)  :: dx,pfl
+    real(kind_phys), dimension(kts:kte), intent(in)    :: dz,u,v,thlv,qke,def2
+    real(kind_phys), dimension(kts:kte), intent(inout) :: dfm,dfh,dfq,pdk
+    real(kind_phys), dimension(kts:kte), intent(out)   :: dku3d_h,dku3d_e,diss_les
+    real(kind_phys), intent(out) :: pdkh_sfc
+    real(kind_phys), dimension(kts:kte), intent(inout), optional :: qSHEAR1,qBUOY1
+
+    !maximum LES diffusivity (m2 s-1), horizontal mixing coefficient
+    real(kind_phys), parameter :: kmaxles = 300._kind_phys
+    real(kind_phys), parameter :: dddmp   = 0.1_kind_phys
+    real(kind_phys), parameter :: rimin   = -100._kind_phys
+    real(kind_phys), parameter :: rchck   = 1.5_kind_phys
+
+    integer         :: k
+    real(kind_phys) :: dzk,tkei,bvf2,gmv,def2i,delta,ri,prnum, &
+                       km_les,kh_les,km_h,kq_h
+    real(kind_phys), dimension(kts:kte) :: el_les,kmh_i,kqh_i
+
+    el_les = zero
+    kmh_i  = zero
+    kqh_i  = zero
+
+    do k = kts+1,kte
+       dzk   = p5*(dz(k)+dz(k-1))
+       tkei  = max(p5*p5*(qke(k)+qke(k-1)), zero)  !tke at interface
+       bvf2  = gtr*(thlv(k)-thlv(k-1))/dzk         !N**2
+       gmv   = ((u(k)-u(k-1))**2 + (v(k)-v(k-1))**2)/dzk**2  !vertical shear**2
+       def2i = max(p5*(def2(k)+def2(k-1)), zero)   !horizontal deformation**2
+       delta = (dx*dx*dzk)**(one/3._kind_phys)     !LES filter width
+
+       !LES mixing length (Deardorff 1980)
+       if (bvf2 > zero) then
+          el_les(k) = 0.76_kind_phys*sqrt(tkei)/sqrt(bvf2)
+          el_les(k) = min(el_les(k), delta)
+       else
+          el_les(k) = delta
+       endif
+       el_les(k) = max(el_les(k), 1.e-3_kind_phys)
+
+       !LES eddy diffusivities
+       km_les = 0.1_kind_phys*el_les(k)*sqrt(tkei)
+       kh_les = (one + two*el_les(k)/delta)*km_les
+       km_les = min(km_les, kmaxles)
+       kh_les = min(kh_les, kmaxles)
+
+       !mesoscale (fully parameterized) horizontal diffusivity
+       km_h   = dddmp*dx*sqrt(tkei)
+       ri     = max(bvf2/max(gmv+def2i,1.e-10_kind_phys), rimin)
+       if (ri < zero) then
+          prnum = one/rchck
+       else
+          prnum = one + 2.1_kind_phys*ri
+       endif
+       kq_h     = (one-pfl)*kh_les + pfl*km_h/prnum
+       km_h     = (one-pfl)*km_les + pfl*km_h
+       kmh_i(k) = km_h
+       kqh_i(k) = kq_h
+
+       !blend vertical diffusivities (dfm, dfh, dfq are K/dz)
+       dfm(k) = (one-pfl)*km_les/dzk + pfl*dfm(k)
+       dfh(k) = (one-pfl)*kh_les/dzk + pfl*dfh(k)
+       dfq(k) = (one-pfl)*km_les/dzk + pfl*dfq(k)
+
+       !TKE production: blend the MYNN production with the LES shear and
+       !buoyancy production, then add production from horizontal deformation.
+       pdk(k) = pfl*pdk(k) + (one-pfl)*(km_les*gmv - kh_les*bvf2) &
+            &   + km_h*def2i
+       if (tke_budget == 1 .and. present(qSHEAR1) .and. present(qBUOY1)) then
+          qSHEAR1(k) = pfl*qSHEAR1(k) + (one-pfl)*km_les*gmv + km_h*def2i
+          qBUOY1(k)  = pfl*qBUOY1(k)  - (one-pfl)*kh_les*bvf2
+       endif
+    enddo
+    el_les(kts) = el_les(min(kts+1,kte))
+    kmh_i(kts)  = kmh_i(min(kts+1,kte))
+    kqh_i(kts)  = kqh_i(min(kts+1,kte))
+    !TKE production from horizontal deformation in the lowest layer
+    pdkh_sfc    = kmh_i(kts)*max(def2(kts), zero)
+
+    !output at mass levels
+    do k = kts,kte-1
+       dku3d_h(k) = p5*(kmh_i(k)+kmh_i(k+1))
+       dku3d_e(k) = p5*(kqh_i(k)+kqh_i(k+1))
+       delta      = (dx*dx*dz(k))**(one/3._kind_phys)
+       !coefficient of the LES dissipation: eps = c_les*tke**1.5
+       diss_les(k)= (0.19_kind_phys + 0.51_kind_phys*p5*(el_les(k)+el_les(k+1))/delta) &
+            &      / (p5*(el_les(k)+el_les(k+1)))
+    enddo
+    dku3d_h(kte) = dku3d_h(max(kte-1,kts))
+    dku3d_e(kte) = dku3d_e(max(kte-1,kts))
+    diss_les(kte)= zero
+
+  END SUBROUTINE SA3DTKE_MIXING
 
 ! =====================================================================
 !>\ingroup gsd_mynn_edmf

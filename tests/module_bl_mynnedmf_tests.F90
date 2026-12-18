@@ -867,5 +867,66 @@ module module_bl_mynnedmf_tests
 
    end subroutine restart_test
 
+! ###########################################################################################
+! Shared 3D-TKE (SMS) column physics: tridiagonal solver, LES limits of the
+! partition functions and a convective column.
+! ###########################################################################################
+   subroutine sms_3dtke_test()
+        use module_bl_mynnedmf_3dtke
+        integer, parameter :: nz = 40
+        real :: a(nz), b(nz), c(nz), d(nz), x(nz)
+        real :: dzw(nz), dzm(nz), th(nz), qv(nz), u(nz), v(nz), tke(nz)
+        real :: dthrdn(nz), elmin(nz), dlk(nz), nlflux(nz)
+        real :: gamu, gamv, hpbl, km, kh
+        integer :: k, kpbl
+
+        ! tridiag: diagonally dominant system with known solution
+        do k = 1, nz
+          x(k) = sin(0.3*k)
+          a(k) = -1.0; b(k) = 4.0; c(k) = -1.0
+        end do
+        a(1) = 0.0
+        do k = 1, nz
+          d(k) = b(k)*x(k)
+          if (k > 1)  d(k) = d(k) + a(k)*x(k-1)
+          if (k < nz) d(k) = d(k) + c(k)*x(k+1)
+        end do
+        call tridiag(nz, a, b, c, d)
+        if (maxval(abs(d - x)) > 1.0e-10) stop 'sms_3dtke_test: tridiag failed'
+
+        ! LES limit: no nonlocal or mesoscale weighting at dx <= 100 m
+        if (pu(100.,1000.) /= 0. .or. pthl(100.,1000.) /= 0. .or. pthnl(100.,1000.) /= 0.) &
+          stop 'sms_3dtke_test: LES limit of partition functions'
+        if (pu(1.e5,1000.) < 0.99) stop 'sms_3dtke_test: mesoscale limit of pu'
+
+        ! convective boundary layer: 1 km mixed layer capped by a 5 K/km inversion
+        do k = 1, nz
+          dzw(k) = 50.0
+          th(k)  = 300.0
+          if (k*50.0 > 1000.0) th(k) = 300.0 + 0.005*(k*50.0 - 1000.0)
+          qv(k)  = 0.0
+          u(k)   = 5.0
+          v(k)   = 0.0
+          tke(k) = 0.5
+        end do
+        dzm = 50.0
+        call sms_dthdz_column(nz, dzw, dzm, th, 300.5, th(nz)+0.25, dthrdn)
+        call sms_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
+                               nlflux, gamu, gamv, hpbl, kpbl)
+        if (hpbl < 900. .or. hpbl > 1200.) stop 'sms_3dtke_test: PBL height'
+        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl:) /= 0.)) stop 'sms_3dtke_test: nonlocal flux'
+        if (gamu >= 0. .or. gamv /= 0.) stop 'sms_3dtke_test: nonlocal momentum'
+        call sms_free_atmos_length(nz, dzw, tke, th, elmin)
+        call sms_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)
+        if (any(dlk <= 0.) .or. any(elmin <= 0.)) stop 'sms_3dtke_test: length scales'
+
+        ! MYNN horizontal K is clipped by the explicit stability bound only
+        call mynn_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)
+        if (km /= 50. .or. kh /= 80.) stop 'sms_3dtke_test: unclipped K'
+        call mynn_horizontal_k(5000., -1., 1000., 1000., 2., 10., 0.1, km, kh)
+        if (km /= 2500. .or. kh /= 0.) stop 'sms_3dtke_test: clipped K'
+        print *, 'sms_3dtke_test passed'
+   end subroutine sms_3dtke_test
+
 end module module_bl_mynnedmf_tests
 

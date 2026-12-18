@@ -519,8 +519,13 @@ contains
 
     pu1 = pu(delxy,hpbl)
     if ((sfcflg .and. sflux .gt. 0.0) .and. (hpbl .gt. 0)) then
-      ! nonlocal momentum flux based on Brown and Grant (1997)
-      brint = -sm*ust*ust*wstar3/(hpbl*wscale**4)
+      ! nonlocal momentum flux based on Brown and Grant (1997); wscale = 0 only
+      ! when ust = 0, i.e. without surface stress
+      if (wscale .gt. 0.0) then
+        brint = -sm*ust*ust*wstar3/(hpbl*wscale**4)
+      else
+        brint = 0.0
+      end if
       gamu  = pu1 * brint*u(1)/wspd
       gamv  = pu1 * brint*v(1)/wspd
     else

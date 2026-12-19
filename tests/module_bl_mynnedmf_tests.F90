@@ -922,7 +922,7 @@ module module_bl_mynnedmf_tests
 
         ! MYNN horizontal K is clipped by the explicit stability bound only
         call my3d_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)
-        if (km /= 50. .or. kh /= 80.) erro stop 'sms_3dtke_test: unclipped K'
+        if (km /= 50. .or. kh /= 80.) error stop 'sms_3dtke_test: unclipped K'
         call my3d_horizontal_k(5000., -1., 1000., 1000., 2., 10., 0.1, km, kh)
         if (km /= 2500. .or. kh /= 0.) error stop 'sms_3dtke_test: clipped K'
         print *, 'sms_3dtke_test passed'

@@ -914,7 +914,7 @@ module module_bl_mynnedmf_tests
         call my3d_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
                                nlflux, gamu, gamv, hpbl, kpbl)
         if (hpbl < 900. .or. hpbl > 1200.) error stop 'mynn_3dtke_test: PBL height'
-        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl:) /= 0.)) error stop 'mynn_3dtke_test: nonlocal flux'
+        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl:) /= 0.)) stop 'mynn_3dtke_test: nonlocal flux'
         if (gamu >= 0. .or. gamv /= 0.) error stop 'mynn_3dtke_test: nonlocal momentum'
         call my3d_free_atmos_length(nz, dzw, tke, th, elmin)
         call my3d_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)

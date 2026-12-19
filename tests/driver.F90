@@ -8,7 +8,7 @@ use module_bl_mynnedmf_tests
 
 implicit none
 
-call sms_3dtke_test()
+call mynn_3dtke_test()
 
 call mynnedmf_test(case='clr',bl_mynn_closure=2.6,bl_mynn_cloudpdf=2,bl_mynn_mixlength=2,          &
       bl_mynn_edmf=1,bl_mynn_edmf_dd=1,bl_mynn_edmf_mom=1,bl_mynn_edmf_tke=1,bl_mynn_cloudmix=1,   &

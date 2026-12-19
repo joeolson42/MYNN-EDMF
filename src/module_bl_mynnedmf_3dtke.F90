@@ -1,35 +1,36 @@
 !>\file module_bl_mynnedmf_3dtke.F90
-!! Host-independent 3D-TKE physics shared by WRF (km_opt=5/6) and MPAS
+!! Host-independent MYNN 3D-TKE (MY3D) physics shared by WRF (km_opt=6) and MPAS
 !! (config_les_model='3dtke').
 !!
 !! Two modes are supported:
-!!  - Stand-alone scale-adaptive 3D-TKE (SMS-3DTKE; Zhang et al. 2018, MWR),
-!!    WRF km_opt=5 or km_opt=6 with bl_mynn_3dtke=0, MPAS config_mynn_3dtke=0.
+!!  - Stand-alone scale-adaptive 3D-TKE, which originated from the SMS-3DTKE
+!!    (Zhang et al. 2018, MWR) but contains some modififications. This mode is run
+!!    in WRF with km_opt=6 and bl_mynn_3dtke=0, or in MPAS config_mynn_3dtke=0.
 !!    The routines below hold the column/point physics; the host supplies its
 !!    own metrics and computes flux divergences on its own mesh.
-!!  - MYNN-EDMF coupled 3D-TKE (km_opt=6 with bl_mynn_3dtke=1, MPAS
-!!    config_mynn_3dtke=1). The dynamical core returns the horizontal
+!!  - MYNN-EDMF coupled 3D-TKE (WRF: km_opt=6 and bl_mynn_3dtke=1, MPAS:
+!!    config_mynn_3dtke=1). The dynamical core provides the horizontal
 !!    deformation squared (def_2) and the horizontal TKE transport (def_3) to
 !!    MYNN-EDMF, and uses MYNN's horizontal diffusivities (dku3d_h, dku3d_e).
 !!
 !! Units: lengths (m), strain rates (s-1), dt (s), TKE (m2 s-2), kinematic
 !! fluxes (K m s-1), diffusivities (m2 s-1). Vertical arrays run from the
-!! lowest mass level (k=1) to the top mass level (k=nz). Arithmetic follows
-!! the original WRF code so that WRF results are unchanged.
+!! lowest mass level (k=1) to the top mass level (k=nz).
+!! =====================================================================
 module module_bl_mynnedmf_3dtke
 
-  use module_bl_mynnedmf_common, only: kind_phys, grav, karman
+  use module_bl_mynnedmf_common, only: kind_phys,grav,karman,zero,p5,one
 
   implicit none
   private
 
   public :: pthl, pthnl, pu,                                    &
-            sms_horizontal_k, sms_vertical_k, sms_l_scale,      &
-            sms_dissipation_length, sms_buoyancy,               &
-            sms_dthdz_column, sms_free_atmos_length,            &
-            sms_meso_length_scale, sms_nonlocal_flux,           &
-            mynn_horizontal_k, horizontal_deformation_sq,       &
-            mynn_tke, terrain_slope_factor, tridiag
+            sms_horizontal_k, my3d_vertical_k, my3d_l_scale,    &
+            my3d_dissipation_length, my3d_buoyancy,             &
+            my3d_dthdz_column, my3d_free_atmos_length,          &
+            my3d_meso_length_scale, my3d_nonlocal_flux,         &
+            my3d_horizontal_k, horizontal_deformation_sq,       &
+            my3d_tke, terrain_slope_factor, tridiag
 
 contains
 
@@ -49,11 +50,11 @@ contains
       doh = d/h
       num = a1*doh**b1 + a2*doh**b2 + a3
       den = a4*doh**b1 + a5*doh**b2 + a6
-      pthl = min(max(a7*num/den + (1.-a7), 0.), 1.)
+      pthl = min(max(a7*num/den + (1.-a7), zero), one)
     else
-      pthl = 1.
+      pthl = one
     end if
-    if (d <= 100.) pthl = 0.0
+    if (d <= 100.) pthl = zero
   end function pthl
 
   ! Nonlocal heat flux weight.
@@ -69,13 +70,13 @@ contains
       doh   = d/h
       num   = a1*(doh)**b1 + a2*(doh)**b2 + a3
       den   = a4*(doh)**b1 + a5*(doh)**b2 + a6
-      pthnl = a7*num/den + (1. - a7)
+      pthnl = a7*num/den + (one - a7)
     else
-      pthnl = 1.
+      pthnl = one
     end if
     pthnl = max(pthnl,pmin)
     pthnl = min(pthnl,pmax)
-    if (d .le. 100.) pthnl = 0.0
+    if (d .le. 100.) pthnl = zero
   end function pthnl
 
   ! Momentum flux weight.
@@ -92,11 +93,11 @@ contains
       den = a3*(doh)**b1 + a4*(doh)**b2 + a5
       pu  = num/den
     else
-      pu = 1.
+      pu = one
     end if
     pu = max(pu,pmin)
     pu = min(pu,pmax)
-    if (d .le. 100.) pu = 0.0
+    if (d .le. 100.) pu = zero
   end function pu
 
 !=======================================================================
@@ -104,10 +105,10 @@ contains
 !=======================================================================
 
   ! SMS horizontal diffusivities: blend of Smagorinsky and TKE closures.
-  ! SMS uses the square of the interpolated shear, not the mean square
+  ! This uses the square of the interpolated shear, not the mean square
   ! used in the shear production term.
   elemental subroutine sms_horizontal_k(d11, d22, d12, length, alpha, sqrt_tke, &
-                                        c_s, c_k, pr, weight, km, kh)
+                                         c_s, c_k, pr, weight, km, kh)
     real(kind_phys), intent(in) :: d11, d22, d12, length, alpha, sqrt_tke, c_s, c_k, pr, weight
     real(kind_phys), intent(out) :: km, kh
     real(kind_phys) :: strain, km_s, km_t
@@ -120,15 +121,15 @@ contains
       km_s = km_s / alpha
     end if
     km_t = c_k * sqrt_tke * length
-    km = weight * km_s + (1.0-weight) * km_t
-    kh = weight * (km_s/pr) + (1.0-weight) * (km_t*(1./pr))
+    km = weight * km_s + (one-weight) * km_t
+    kh = weight * (km_s/pr) + (one-weight) * (km_t*(one/pr))
   end subroutine sms_horizontal_k
 
-  ! SMS vertical diffusivities. dz is the layer depth, dthrdn the vertical
+  ! my3d vertical diffusivities. dz is the layer depth, dthrdn the vertical
   ! potential temperature gradient, dlk the mesoscale length scale, pth and
   ! pu1 the pthl and pu partition functions.
-  elemental subroutine sms_vertical_k(sqrt_tke, dz, dthrdn, theta, dlk, c_k, pth, pu1, &
-                                      xkmv, xkhv, xkmv_meso)
+  elemental subroutine my3d_vertical_k(sqrt_tke, dz, dthrdn, theta, dlk, c_k, pth, pu1, &
+                                       xkmv, xkhv, xkmv_meso)
     real(kind_phys), intent(in) :: sqrt_tke, dz, dthrdn, theta, dlk, c_k, pth, pu1
     real(kind_phys), intent(out) :: xkmv, xkhv, xkmv_meso
     real(kind_phys), parameter :: xkmvo = 0.0, xkhvo = 0.0  ! background diffusivity
@@ -137,39 +138,39 @@ contains
     deltas = dz
     mlen_v = deltas
     if (dthrdn .gt. 0.) then
-      mlen_s = 0.76 * sqrt_tke / ( abs( grav / theta * dthrdn ) )**0.5
+      mlen_s = 0.76_kind_phys * sqrt_tke / ( abs( grav / theta * dthrdn ) )**p5
       mlen_v = min( mlen_v, mlen_s )
     end if
-    xkmv_meso = 0.4 * sqrt_tke * dlk
+    xkmv_meso = 0.4_kind_phys * sqrt_tke * dlk
     xkmv_meso = xkmv_meso + xkmvo
     xkmv_les  = c_k * sqrt_tke * mlen_v
-    xkmv      = ( 1.0 - pu1 ) * xkmv_les + pu1 * xkmv_meso
-    xkmv      = min(xkmv, 1000.)
+    xkmv      = ( one - pu1 ) * xkmv_les + pu1 * xkmv_meso
+    xkmv      = min(xkmv, 1000._kind_phys)
 
-    pr_inv_v_les  = 1.0 + 2.0 * mlen_v / deltas
-    pr_inv_v_meso = 1.0
-    xkhv = xkmv * (1.0-pth) * pr_inv_v_les + pth * (pr_inv_v_meso * xkmv + xkhvo)
+    pr_inv_v_les  = one + 2.0 * mlen_v / deltas
+    pr_inv_v_meso = one
+    xkhv = xkmv * (one-pth) * pr_inv_v_les + pth * (pr_inv_v_meso * xkmv + xkhvo)
     xkhv = min(xkhv, 1000.)
-  end subroutine sms_vertical_k
+  end subroutine my3d_vertical_k
 
   ! Stability-limited LES length scale (Deardorff 1980). deltas is the
   ! filter width (dx*dy*dz)**(1/3); bn2 the squared Brunt-Vaisala frequency.
-  elemental real(kind_phys) function sms_l_scale(tke, bn2, deltas) result(l_scale)
+  elemental real(kind_phys) function my3d_l_scale(tke, bn2, deltas) result(l_scale)
     real(kind_phys), intent(in) :: tke, bn2, deltas
     real(kind_phys) :: tmp
 
     l_scale = deltas
     if ( bn2 .gt. 1.0e-6 ) then
-      tmp     = sqrt( max( tke, 1.0e-6 ) )
+      tmp     = sqrt( max( tke, 1.0e-5 ) )
       l_scale = 0.76 * tmp / sqrt( bn2 )
       l_scale = min( l_scale, deltas )
       l_scale = max( l_scale, 0.001 * deltas )
     end if
-  end function sms_l_scale
+  end function my3d_l_scale
 
   ! Dissipation length for the implicit TKE dissipation. wall is true at the
   ! lowest and highest mass levels (Deardorff wall effect).
-  elemental real(kind_phys) function sms_dissipation_length(l_scale, deltas, dlk, pu1, c_k, wall) &
+  elemental real(kind_phys) function my3d_dissipation_length(l_scale, deltas, dlk, pu1, c_k, wall) &
                                      result(l_diss)
     real(kind_phys), intent(in) :: l_scale, deltas, dlk, pu1, c_k
     logical, intent(in) :: wall
@@ -183,47 +184,47 @@ contains
     else
       coefc = ce1 + ce2 * l_scale / deltas
     end if
-    l_diss = (1.0-pu1)*l_scale/coefc + pu1*dlk/coefc_m
-  end function sms_dissipation_length
+    l_diss = (one-pu1)*l_scale/coefc + pu1*dlk/coefc_m
+  end function my3d_dissipation_length
 
   ! Buoyancy sink in the TKE equation, with the nonlocal heat flux at the
   ! interfaces below (nl_lo) and above (nl_hi) the mass level.
-  elemental real(kind_phys) function sms_buoyancy(xkhv, bn2, nl_hi, nl_lo, theta) result(b)
+  elemental real(kind_phys) function my3d_buoyancy(xkhv, bn2, nl_hi, nl_lo, theta) result(b)
     real(kind_phys), intent(in) :: xkhv, bn2, nl_hi, nl_lo, theta
-    b = xkhv * bn2 - 0.5*(nl_hi+nl_lo)*grav/theta
-  end function sms_buoyancy
+    b = xkhv * bn2 - p5*(nl_hi+nl_lo)*grav/theta
+  end function my3d_buoyancy
 
   ! alpha >= 1 is the terrain amplification of horizontal gradients. sx and
   ! sy are the height change of a coordinate surface across one grid cell,
   ! divided by the layer depth.
   elemental real(kind_phys) function terrain_slope_factor(sx, sy) result(alpha)
     real(kind_phys), intent(in) :: sx, sy
-    alpha = max(sqrt(sx*sx + sy*sy), 1.0)
+    alpha = max(sqrt(sx*sx + sy*sy), one)
   end function terrain_slope_factor
 
   ! Bound the explicit diffusion number K*dt*alpha**2/area, not K itself
   ! divided by alpha: stable MYNN coefficients should be left unchanged.
-  elemental subroutine mynn_horizontal_k(dku3d_h, dku3d_e, dx, dy, alpha, dt, mix_upper_bound, km, kh)
+  elemental subroutine my3d_horizontal_k(dku3d_h, dku3d_e, dx, dy, alpha, dt, mix_upper_bound, km, kh)
     real(kind_phys), intent(in) :: dku3d_h, dku3d_e, dx, dy, alpha, dt, mix_upper_bound
     real(kind_phys), intent(out) :: km, kh
     real(kind_phys) :: kmax
 
     kmax = mix_upper_bound * dx * dy / dt / (alpha*alpha)
-    km = min(max(dku3d_h, 0.0), kmax)
-    kh = min(max(dku3d_e, 0.0), kmax)
-  end subroutine mynn_horizontal_k
+    km = min(max(dku3d_h, zero), kmax)
+    kh = min(max(dku3d_e, zero), kmax)
+  end subroutine my3d_horizontal_k
 
   ! d11 and d22 are twice the normal strain rates (s-1). Production from
   ! horizontal deformation is km * def_2.
   elemental real(kind_phys) function horizontal_deformation_sq(d11, d22, mean_d12_sq) result(def_2)
     real(kind_phys), intent(in) :: d11, d22, mean_d12_sq
-    def_2 = 0.5 * (d11**2 + d22**2) + mean_d12_sq
+    def_2 = p5 * (d11**2 + d22**2) + mean_d12_sq
   end function horizontal_deformation_sq
 
-  elemental real(kind_phys) function mynn_tke(qke) result(tke)
+  elemental real(kind_phys) function my3d_tke(qke) result(tke)
     real(kind_phys), intent(in) :: qke
-    tke = 0.5 * max(qke, 0.0)
-  end function mynn_tke
+    tke = p5 * max(qke, zero)
+  end function my3d_tke
 
 !=======================================================================
 ! Column routines
@@ -233,7 +234,7 @@ contains
   ! depth of layer k, dzm(k) (k>=2) the distance between mass levels k-1
   ! and k; thsfc and thtop are the surface and model-top potential
   ! temperatures.
-  pure subroutine sms_dthdz_column(nz, dzw, dzm, theta, thsfc, thtop, dthrdn)
+  pure subroutine my3d_dthdz_column(nz, dzw, dzm, theta, thsfc, thtop, dthrdn)
     integer, intent(in) :: nz
     real(kind_phys), intent(in) :: dzw(nz), dzm(nz), theta(nz), thsfc, thtop
     real(kind_phys), intent(out) :: dthrdn(nz)
@@ -244,15 +245,15 @@ contains
       tmpdz     = dzm(k+1) + dzm(k)
       dthrdn(k) = ( theta(k+1) - theta(k-1) ) / tmpdz
     end do
-    tmpdz     = dzw(2) + dzw(1)
-    dthrdn(1) = ( theta(2) - thsfc ) / tmpdz
-    tmpdz      = dzm(nz) + 0.5 * dzw(nz)
+    tmpdz      = dzw(2) + dzw(1)
+    dthrdn(1)  = ( theta(2) - thsfc ) / tmpdz
+    tmpdz      = dzm(nz) + p5 * dzw(nz)
     dthrdn(nz) = ( thtop - theta(nz-1) ) / tmpdz
-  end subroutine sms_dthdz_column
+  end subroutine my3d_dthdz_column
 
   ! Free-atmosphere mixing length elmin (BouLac): the distances a parcel
   ! with the local TKE can travel up and down against the stratification.
-  pure subroutine sms_free_atmos_length(nz, dzw, tke, theta, elmin)
+  pure subroutine my3d_free_atmos_length(nz, dzw, tke, theta, elmin)
     integer, intent(in) :: nz
     real(kind_phys), intent(in) :: dzw(nz), tke(nz), theta(nz)
     real(kind_phys), intent(out) :: elmin(nz)
@@ -349,12 +350,12 @@ contains
       elmin(k) = min(dlu, dld)
       elmin(k) = elmin(k)/(1. + (elmin(k)/2000.))
     end do
-  end subroutine sms_free_atmos_length
+  end subroutine my3d_free_atmos_length
 
   ! Mesoscale length scale (Nakanishi and Niino 2009, modified by X. Zhang),
   ! blended to the free-atmosphere length elmin above the PBL. sflux is the
   ! kinematic surface heat flux, rmol the inverse Obukhov length.
-  pure subroutine sms_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, rmol, sflux, dlk)
+  pure subroutine my3d_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, rmol, sflux, dlk)
     integer, intent(in) :: nz
     real(kind_phys), intent(in) :: dzw(nz), tke(nz), dthrdn(nz), elmin(nz)
     real(kind_phys), intent(in) :: hpbl, rmol, sflux
@@ -393,7 +394,7 @@ contains
     do k = 1, nz
       if (dthrdn(k) .gt. 0.0) then
         n2     = gtr*dthrdn(k)
-        qcv    = (gtr*max(sflux,0.0)*elt)**(1.0/3.0)
+        qcv    = (gtr*max(sflux,zero)*elt)**(1.0/3.0)
         elb(k) = qtke(k)/sqrt(n2)*(alp2 + alp3*sqrt(qcv/(elt*sqrt(n2))))
         elf(k) = alp2*qtke(k)/sqrt(n2)
       else
@@ -405,17 +406,17 @@ contains
     ! length scale in the surface layer
     do k = 1, nz
       if (rmol .gt. 0.0) then
-        els(k) = karman*za(k)/(1.0+2.7*min(za(k)*rmol,1.0))
+        els(k) = karman*za(k)/(one+2.7*min(za(k)*rmol,one))
       else
-        coe    = (1.0 - alp4*za(k)*rmol)**0.2
-        els(k) = 1.0*karman*za(k)*coe
+        coe    = (one - alp4*za(k)*rmol)**0.2
+        els(k) = one*karman*za(k)*coe
       end if
     end do
 
     ! harmonic averaging, then blend to the BouLac length in the free
     ! atmosphere above the PBL top (zi) plus a transition layer (h1)
     do k = 1, nz
-      dlk(k) = min(elb(k)/(elb(k)/elt+elb(k)/els(k)+1.0),elf(k))
+      dlk(k) = min(elb(k)/(elb(k)/elt+elb(k)/els(k)+one),elf(k))
     end do
     do k = 1, nz
       zi2 = max(hpbl,minzi)
@@ -425,7 +426,7 @@ contains
       wt  = .5*tanh((za(k) - (zi2+h1))/h2) + .5
       dlk(k) = dlk(k)*(1.-wt) + 0.4*elmin(k)*wt
     end do
-  end subroutine sms_meso_length_scale
+  end subroutine my3d_meso_length_scale
 
   ! Prescribed nonlocal heat flux profile from LES (Shin and Hong 2015;
   ! Zhang et al. 2018) and the nonlocal momentum terms gamu, gamv
@@ -438,8 +439,8 @@ contains
   !   br     : bulk Richardson number of the surface layer
   !   wspd   : wind speed in the surface layer (m s-1)
   !   nlflux : nonlocal heat flux (K m s-1), indexed as in WRF
-  pure subroutine sms_nonlocal_flux(nz, delxy, dzw, u, v, th, qv, ep1, ust, sflux, br, wspd, &
-                                    nlflux, gamu, gamv, hpbl, kpbl)
+  pure subroutine my3d_nonlocal_flux(nz, delxy, dzw, u, v, th, qv, ep1, ust, sflux, br, wspd, &
+                                     nlflux, gamu, gamv, hpbl, kpbl)
     integer, intent(in) :: nz
     real(kind_phys), intent(in) :: delxy, ep1, ust, sflux, br, wspd
     real(kind_phys), intent(in) :: dzw(nz), u(nz), v(nz), th(nz), qv(nz)
@@ -465,7 +466,7 @@ contains
     logical :: pblflg, sfcflg
     integer :: k
 
-    zq(1) = 0.0
+    zq(1) = zero
     do k = 1, nz
       zq(k+1) = dzw(k) + zq(k)
     end do
@@ -473,12 +474,12 @@ contains
       za(k) = 0.5*(zq(k) + zq(k+1))
     end do
 
-    deltaoh  = 0.0
-    rigs     = 0.0
-    enlfrac2 = 0.0
-    zfacmf   = 0.0
-    entfacmf = 0.0
-    nlflux   = 0.0
+    deltaoh  = zero
+    rigs     = zero
+    enlfrac2 = zero
+    zfacmf   = zero
+    entfacmf = zero
+    nlflux   = zero
 
     do k = 1, nz
       tvcon  = 1. + ep1*qv(k)
@@ -524,14 +525,14 @@ contains
       if (wscale .gt. 0.0) then
         brint = -sm*ust*ust*wstar3/(hpbl*wscale**4)
       else
-        brint = 0.0
+        brint = zero
       end if
       gamu  = pu1 * brint*u(1)/wspd
       gamv  = pu1 * brint*v(1)/wspd
     else
       pblflg = .false.
-      gamu   = 0.
-      gamv   = 0.
+      gamu   = zero
+      gamv   = zero
     end if
 
     if (pblflg) then
@@ -559,7 +560,7 @@ contains
       enlfrac2 = enlfrac2*enlfrac
 
       do k = 1, nz
-        entfacmf(k) = sqrt(((zq(k+1) - hpbl)/deltaoh)**2.)
+        entfacmf(k) = sqrt(((zq(k) - hpbl)/deltaoh)**2.)
       end do
 
       deltaoh   = deltaoh/hpbl
@@ -581,8 +582,8 @@ contains
       pth1     = pthnl(delxy,hpbl)
 
       do k = 1, nz
-        zfacmf(k) = max((zq(k+1)/hpbl),zfmin)
-        if (k .lt. kpbl) then
+        zfacmf(k) = max((zq(k)/hpbl),zfmin)
+        if (k .le. kpbl) then
           if (zfacmf(k) .le. sfcfracn) then
             nlflux(k) = amf1*zfacmf(k)
           else if (zfacmf(k) .le. mlfrac) then
@@ -593,7 +594,7 @@ contains
         end if
       end do
     end if
-  end subroutine sms_nonlocal_flux
+  end subroutine my3d_nonlocal_flux
 
   ! Solve a tridiagonal system (Peaceman and Rachford 1955). a, b, c are the
   ! sub-, main and super-diagonals; d is the RHS on input, the solution on

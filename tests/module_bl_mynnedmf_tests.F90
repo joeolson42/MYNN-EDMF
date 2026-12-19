@@ -868,10 +868,10 @@ module module_bl_mynnedmf_tests
    end subroutine restart_test
 
 ! ###########################################################################################
-! Shared 3D-TKE (SMS) column physics: tridiagonal solver, LES limits of the
+! Blended MYNN 3D-TKE column physics: tridiagonal solver, LES limits of the
 ! partition functions and a convective column.
 ! ###########################################################################################
-   subroutine sms_3dtke_test()
+   subroutine mynn_3dtke_test()
         use module_bl_mynnedmf_3dtke
         integer, parameter :: nz = 40
         real :: a(nz), b(nz), c(nz), d(nz), x(nz)
@@ -910,23 +910,23 @@ module module_bl_mynnedmf_tests
           tke(k) = 0.5
         end do
         dzm = 50.0
-        call sms_dthdz_column(nz, dzw, dzm, th, 300.5, th(nz)+0.25, dthrdn)
-        call sms_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
+        call my3d_dthdz_column(nz, dzw, dzm, th, 300.5, th(nz)+0.25, dthrdn)
+        call my3d_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
                                nlflux, gamu, gamv, hpbl, kpbl)
         if (hpbl < 900. .or. hpbl > 1200.) stop 'sms_3dtke_test: PBL height'
         if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl:) /= 0.)) stop 'sms_3dtke_test: nonlocal flux'
         if (gamu >= 0. .or. gamv /= 0.) stop 'sms_3dtke_test: nonlocal momentum'
-        call sms_free_atmos_length(nz, dzw, tke, th, elmin)
-        call sms_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)
+        call my3d_free_atmos_length(nz, dzw, tke, th, elmin)
+        call my3d_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)
         if (any(dlk <= 0.) .or. any(elmin <= 0.)) stop 'sms_3dtke_test: length scales'
 
         ! MYNN horizontal K is clipped by the explicit stability bound only
-        call mynn_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)
+        call my3d_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)
         if (km /= 50. .or. kh /= 80.) stop 'sms_3dtke_test: unclipped K'
-        call mynn_horizontal_k(5000., -1., 1000., 1000., 2., 10., 0.1, km, kh)
+        call my3d_horizontal_k(5000., -1., 1000., 1000., 2., 10., 0.1, km, kh)
         if (km /= 2500. .or. kh /= 0.) stop 'sms_3dtke_test: clipped K'
         print *, 'sms_3dtke_test passed'
-   end subroutine sms_3dtke_test
+   end subroutine mynn_3dtke_test
 
 end module module_bl_mynnedmf_tests
 

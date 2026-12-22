@@ -19,7 +19,8 @@
 !! =====================================================================
 module module_bl_mynnedmf_3dtke
 
-  use module_bl_mynnedmf_common, only: kind_phys,grav,karman,zero,p5,one
+  use module_bl_mynnedmf_common, only: kind_phys,grav,karman,zero,&
+       onethird,p5,one,two
 
   implicit none
   private
@@ -262,38 +263,38 @@ contains
     integer :: k, izz
     logical :: found
 
-    zfull(1) = 0.
+    zfull(1) = zero
     do k = 1, nz
       zfull(k+1) = dzw(k) + zfull(k)
     end do
 
     do k = 1, nz
-      zup     = 0.
+      zup     = zero
       dlu     = zfull(nz+1) - zfull(k) - dzw(k)/2.
-      zzz     = 0.
-      zup_inf = 0.
-      beta    = grav/300.   ! buoyancy coefficient
+      zzz     = zero
+      zup_inf = zero
+      beta    = grav/300._kind_phys   ! buoyancy coefficient
 
       if (k .lt. nz) then
         found = .false.
         izz   = k
         do while (.not. found)
           if (izz .lt. nz) then
-            dzt = (dzw(izz+1) + dzw(izz))/2.
+            dzt = (dzw(izz+1) + dzw(izz))/two
             zup = zup - beta * theta(k) * dzt
-            zup = zup + beta * (theta(izz+1) + theta(izz)) * dzt/2.
+            zup = zup + beta * (theta(izz+1) + theta(izz)) * dzt/two
             zzz = zzz + dzt
             if (tke(k) .lt. zup .and. tke(k) .ge. zup_inf) then
               bbb = (theta(izz+1) - theta(izz))/dzt
               if (bbb .ne. 0) then
                 tl = (-beta * (theta(izz) - theta(k))                     &
-                     + sqrt(max(0.,(beta*(theta(izz)-theta(k)))**2.       &
-                     + 2.*bbb*beta*(tke(k) - zup_inf))))/bbb/beta
+                     + sqrt(max(zero,(beta*(theta(izz)-theta(k)))**two    &
+                     + two*bbb*beta*(tke(k) - zup_inf))))/bbb/beta
               else
                 if (theta(izz) .ne. theta(k)) then
                   tl = (tke(k) - zup_inf)/(beta*(theta(izz) - theta(k)))
                 else
-                  tl = 0.
+                  tl = zero
                 end if
               end if
               dlu   = zzz - dzt + tl
@@ -307,30 +308,30 @@ contains
         end do
       end if
 
-      zdo     = 0.
-      zdo_sup = 0.
-      dld     = zfull(k) + dzw(k)/2.
-      zzz     = 0.
+      zdo     = zero
+      zdo_sup = zero
+      dld     = zfull(k) + dzw(k)/two
+      zzz     = zero
       if (k .gt. 1) then
         found = .false.
         izz   = k
         do while (.not. found)
           if (izz .gt. 1) then
-            dzt = (dzw(izz-1) + dzw(izz))/2.
+            dzt = (dzw(izz-1) + dzw(izz))/two
             zdo = zdo + beta*theta(k)*dzt
-            zdo = zdo - beta*(theta(izz-1) + theta(izz))*dzt/2.
+            zdo = zdo - beta*(theta(izz-1) + theta(izz))*dzt/two
             zzz = zzz + dzt
             if (tke(k) .lt. zdo .and. tke(k) .ge. zdo_sup) then
               bbb = (theta(izz) - theta(izz-1))/dzt
               if (bbb .ne. 0.) then
                 tl = (beta*(theta(izz) - theta(k))                        &
-                     + sqrt(max(0.,(beta*(theta(izz) - theta(k)))**2.     &
-                     + 2.*bbb*beta*(tke(k) - zdo_sup))))/bbb/beta
+                     + sqrt(max(zero,(beta*(theta(izz) - theta(k)))**two  &
+                     + two*bbb*beta*(tke(k) - zdo_sup))))/bbb/beta
               else
                 if (theta(izz) .ne. theta(k)) then
                   tl = (tke(k) - zdo_sup)/(beta*(theta(k) - theta(izz)))
                 else
-                  tl = 0.
+                  tl = zero
                 end if
               end if
               dld   = zzz - dzt + tl
@@ -344,7 +345,7 @@ contains
         end do
       end if
 
-      dlg = (zfull(k) + zfull(k+1))/2.0
+      dlg = (zfull(k) + zfull(k+1))/two
       dld = min(dld, dlg)
 
       elmin(k) = min(dlu, dld)
@@ -352,7 +353,7 @@ contains
     end do
   end subroutine mynn_free_atmos_length
 
-  ! Mesoscale length scale (Nakanishi and Niino 2009, modified by X. Zhang),
+  ! Mesoscale length scale (Olson et al. 2026, following bl_mynn_mixlength=1),
   ! blended to the free-atmosphere length elmin above the PBL. sflux is the
   ! kinematic surface heat flux, rmol the inverse Obukhov length.
   pure subroutine mynn_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, rmol, sflux, dlk)
@@ -360,28 +361,29 @@ contains
     real(kind_phys), intent(in) :: dzw(nz), tke(nz), dthrdn(nz), elmin(nz)
     real(kind_phys), intent(in) :: hpbl, rmol, sflux
     real(kind_phys), intent(out) :: dlk(nz)
-    real(kind_phys), parameter :: alp1 = 0.8, alp2 = 1.0, alp3 = 1.0, alp4 = 100.0
+    !real(kind_phys), parameter :: alp1 = 0.8, alp2 = 1.0, alp3 = 1.0, alp4 = 100.0
+    real(kind_phys), parameter :: alp1 = 10., alp2 = 0.6, alp3 = 1.0, alp4 = 50.0
     real(kind_phys), parameter :: minzi = 300.  ! min mixed-layer height
     real(kind_phys), parameter :: maxdz = 750.  ! max (half) transition layer depth
     real(kind_phys), parameter :: mindz = 300.  ! min (half) transition layer depth
     real(kind_phys) :: zfull(nz+1), za(nz), qtke(nz), elb(nz), elf(nz), els(nz)
-    real(kind_phys) :: elt, vsc, qdz, gtr, n2, qcv, coe, zi2, h1, h2, wt
+    real(kind_phys) :: elt, vsc, qdz, gtr, n2, qcv, zi2, h1, h2, wt
     integer :: k
 
-    zfull(1) = 0.
+    zfull(1) = zero
     do k = 1, nz
       zfull(k+1) = dzw(k) + zfull(k)
     end do
     do k = 1, nz
-      za(k) = (zfull(k) + zfull(k+1))/2.0
+      za(k) = (zfull(k) + zfull(k+1))/two
     end do
 
     do k = 1, nz
-      qtke(k) = sqrt(2.0*tke(k))
+      qtke(k) = sqrt(two*tke(k))
     end do
 
-    elt = 1.0e-5
-    vsc = 1.0e-5
+    elt = 1.0e-5_kind_phys
+    vsc = 1.0e-5_kind_phys
     do k = 1, nz
       qdz = qtke(k)*dzw(k)
       elt = elt + qdz*za(k)
@@ -394,11 +396,11 @@ contains
     do k = 1, nz
       if (dthrdn(k) .gt. 0.0) then
         n2     = gtr*dthrdn(k)
-        qcv    = (gtr*max(sflux,zero)*elt)**(1.0/3.0)
+        qcv    = (gtr*max(sflux,zero)*elt)**onethird
         elb(k) = qtke(k)/sqrt(n2)*(alp2 + alp3*sqrt(qcv/(elt*sqrt(n2))))
         elf(k) = alp2*qtke(k)/sqrt(n2)
       else
-        elb(k) = 1.0e10
+        elb(k) = 1.0e10_kind_phys
         elf(k) = elb(k)
       end if
     end do
@@ -406,10 +408,9 @@ contains
     ! length scale in the surface layer
     do k = 1, nz
       if (rmol .gt. 0.0) then
-        els(k) = karman*za(k)/(one+2.7*min(za(k)*rmol,one))
+        els(k) = karman*za(k)/(one+2.7_kind_phys*min(za(k)*rmol,one))
       else
-        coe    = (one - alp4*za(k)*rmol)**0.2
-        els(k) = one*karman*za(k)*coe
+        els(k) = karman*za(k)*(one - alp4*za(k)*rmol)**0.2_kind_phys
       end if
     end do
 
@@ -420,14 +421,15 @@ contains
     end do
     do k = 1, nz
       zi2 = max(hpbl,minzi)
-      h1  = max(0.3*zi2,mindz)
+      h1  = max(0.3_kind_phys*zi2,mindz)
       h1  = min(h1,maxdz)        ! 1/2 transition layer depth
-      h2  = h1/2.0               ! 1/4 transition layer depth
-      wt  = .5*tanh((za(k) - (zi2+h1))/h2) + .5
-      dlk(k) = dlk(k)*(1.-wt) + 0.4*elmin(k)*wt
+      h2  = h1/2.0_kind_phys     ! 1/4 transition layer depth
+      wt  = p5*tanh((za(k) - (zi2+h1))/h2) + p5
+      dlk(k) = dlk(k)*(one-wt) + 0.4*elmin(k)*wt
     end do
   end subroutine mynn_meso_length_scale
 
+  ! Taken from SMS-3DTKE (Zhang et al. 2018, MWR) as a starting point.
   ! Prescribed nonlocal heat flux profile from LES (Shin and Hong 2015;
   ! Zhang et al. 2018) and the nonlocal momentum terms gamu, gamv
   ! (Brown and Grant 1997). Also diagnoses the PBL depth hpbl and its level
@@ -494,7 +496,7 @@ contains
     if (br .gt. 0.0) sfcflg = .false.
 
     ! PBL height from the theta method
-    thsfc = thv(1) + 0.5
+    thsfc = thv(1) + p5
     do k = 2, nz
       if (thv(k) .gt. thsfc) then
         hpbl = za(k-1)+(thsfc-thv(k-1))/(max(0.01,thv(k)-thv(k-1)))*(za(k)-za(k-1))
@@ -506,17 +508,17 @@ contains
     if (kpbl .le. 1) pblflg = .false.
 
     if (sfcflg) then
-      bfx0   = max(sflux,0.)
+      bfx0   = max(sflux,zero)
       wstar3 = (govrth*bfx0*hpbl)
       wstar  = (wstar3)**h1
     else
-      wstar  = 0.
-      wstar3 = 0.
+      wstar  = zero
+      wstar3 = zero
     end if
     ust3   = ust**3
-    wscale = (ust3 + phifac*karman*wstar3*0.5)**h1
-    wscale = min(wscale, ust*16.0)
-    wscale = max(wscale, ust/5.0 )
+    wscale = (ust3 + phifac*karman*wstar3*p5)**h1
+    wscale = min(wscale, ust*16.0_kind_phys)
+    wscale = max(wscale, ust/5.0_kind_phys )
 
     pu1 = pu(delxy,hpbl)
     if ((sfcflg .and. sflux .gt. 0.0) .and. (hpbl .gt. 0)) then
@@ -560,13 +562,13 @@ contains
       enlfrac2 = enlfrac2*enlfrac
 
       do k = 1, nz
-        entfacmf(k) = sqrt(((zq(k) - hpbl)/deltaoh)**2.)
+        entfacmf(k) = sqrt(((zq(k) - hpbl)/deltaoh)**two)
       end do
 
       deltaoh   = deltaoh/hpbl
       mlfrac    = mltop-deltaoh
       ezfrac    = mltop+deltaoh
-      zfacmf(1) = min(max((zq(2)/hpbl),zfmin),1.)
+      zfacmf(1) = min(max((zq(2)/hpbl),zfmin),one)
       sfcfracn  = max(sfcfracn1,zfacmf(1))
 
       sflux0   = (a11+a12*sfcfracn)*sflux

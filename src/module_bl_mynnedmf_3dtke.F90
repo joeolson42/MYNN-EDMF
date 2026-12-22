@@ -1,6 +1,6 @@
 !>\file module_bl_mynnedmf_3dtke.F90
 !! Host-independent MYNN 3D-TKE physics shared by WRF (km_opt=6) and MPAS
-!! (config_les_model='3dtke').
+!! (config_les_model='mynn3dtke').
 !!
 !! Two modes are supported:
 !!  - Stand-alone scale-adaptive 3D-TKE, which originated from the SMS-3DTKE
@@ -25,8 +25,8 @@ module module_bl_mynnedmf_3dtke
   implicit none
   private
 
-  public :: pthl, pthnl, pu,                                    &
-            sms_horizontal_k, mynn_vertical_k, mynn_l_scale,    &
+  public :: mynn_pthl, mynn_pthnl, mynn_pu,                     &
+            mynn_sa_horizontal_k, mynn_vertical_k, mynn_l_scale, &
             mynn_dissipation_length, mynn_buoyancy,             &
             mynn_dthdz_column, mynn_free_atmos_length,          &
             mynn_meso_length_scale, mynn_nonlocal_flux,         &
@@ -40,7 +40,7 @@ contains
 !=======================================================================
 
   ! Local heat flux weight.
-  elemental real(kind_phys) function pthl(d,h)
+  elemental real(kind_phys) function mynn_pthl(d,h)
     real(kind_phys), intent(in) :: d,h
     real(kind_phys), parameter :: a1 = 1.000, a2 = 0.870, a3 = -0.913, &
                                   a4 = 1.000, a5 = 0.153, a6 = 0.278, a7 = 0.280
@@ -51,15 +51,15 @@ contains
       doh = d/h
       num = a1*doh**b1 + a2*doh**b2 + a3
       den = a4*doh**b1 + a5*doh**b2 + a6
-      pthl = min(max(a7*num/den + (1.-a7), zero), one)
+      mynn_pthl = min(max(a7*num/den + (1.-a7), zero), one)
     else
-      pthl = one
+      mynn_pthl = one
     end if
-    if (d <= 100.) pthl = zero
-  end function pthl
+    if (d <= 100.) mynn_pthl = zero
+  end function mynn_pthl
 
   ! Nonlocal heat flux weight.
-  elemental real(kind_phys) function pthnl(d,h)
+  elemental real(kind_phys) function mynn_pthnl(d,h)
     real(kind_phys), intent(in) :: d,h
     real(kind_phys), parameter :: pmin = 0.0, pmax = 1.0
     real(kind_phys), parameter :: a1 = 1.000, a2 = 0.936, a3 = -1.110, &
@@ -71,17 +71,17 @@ contains
       doh   = d/h
       num   = a1*(doh)**b1 + a2*(doh)**b2 + a3
       den   = a4*(doh)**b1 + a5*(doh)**b2 + a6
-      pthnl = a7*num/den + (one - a7)
+      mynn_pthnl = a7*num/den + (one - a7)
     else
-      pthnl = one
+      mynn_pthnl = one
     end if
-    pthnl = max(pthnl,pmin)
-    pthnl = min(pthnl,pmax)
-    if (d .le. 100.) pthnl = zero
-  end function pthnl
+    mynn_pthnl = max(mynn_pthnl,pmin)
+    mynn_pthnl = min(mynn_pthnl,pmax)
+    if (d .le. 100.) mynn_pthnl = zero
+  end function mynn_pthnl
 
   ! Momentum flux weight.
-  elemental real(kind_phys) function pu(d,h)
+  elemental real(kind_phys) function mynn_pu(d,h)
     real(kind_phys), intent(in) :: d,h
     real(kind_phys), parameter :: pmin = 0.0, pmax = 1.0
     real(kind_phys), parameter :: a1 = 1.0, a2 = 0.070, a3 = 1.0, a4 = 0.142, a5 = 0.071
@@ -92,24 +92,25 @@ contains
       doh = d/h
       num = a1*(doh)**b1 + a2*(doh)**b2
       den = a3*(doh)**b1 + a4*(doh)**b2 + a5
-      pu  = num/den
+      mynn_pu = num/den
     else
-      pu = one
+      mynn_pu = one
     end if
-    pu = max(pu,pmin)
-    pu = min(pu,pmax)
-    if (d .le. 100.) pu = zero
-  end function pu
+    mynn_pu = max(mynn_pu,pmin)
+    mynn_pu = min(mynn_pu,pmax)
+    if (d .le. 100.) mynn_pu = zero
+  end function mynn_pu
 
 !=======================================================================
 ! Point routines
 !=======================================================================
 
-  ! SMS horizontal diffusivities: blend of Smagorinsky and TKE closures.
+  ! Stand-alone horizontal diffusivities: blend of Smagorinsky and TKE closures
+  ! (originated from the SMS-3DTKE, Zhang et al. 2018).
   ! This uses the square of the interpolated shear, not the mean square
   ! used in the shear production term.
-  elemental subroutine sms_horizontal_k(d11, d22, d12, length, alpha, sqrt_tke, &
-                                         c_s, c_k, pr, weight, km, kh)
+  elemental subroutine mynn_sa_horizontal_k(d11, d22, d12, length, alpha, sqrt_tke, &
+                                              c_s, c_k, pr, weight, km, kh)
     real(kind_phys), intent(in) :: d11, d22, d12, length, alpha, sqrt_tke, c_s, c_k, pr, weight
     real(kind_phys), intent(out) :: km, kh
     real(kind_phys) :: strain, km_s, km_t
@@ -124,11 +125,11 @@ contains
     km_t = c_k * sqrt_tke * length
     km = weight * km_s + (one-weight) * km_t
     kh = weight * (km_s/pr) + (one-weight) * (km_t*(one/pr))
-  end subroutine sms_horizontal_k
+  end subroutine mynn_sa_horizontal_k
 
   ! mynn vertical diffusivities. dz is the layer depth, dthrdn the vertical
   ! potential temperature gradient, dlk the mesoscale length scale, pth and
-  ! pu1 the pthl and pu partition functions.
+  ! pu1 the mynn_pthl and mynn_pu partition functions.
   elemental subroutine mynn_vertical_k(sqrt_tke, dz, dthrdn, theta, dlk, c_k, pth, pu1, &
                                        xkmv, xkhv, xkmv_meso)
     real(kind_phys), intent(in) :: sqrt_tke, dz, dthrdn, theta, dlk, c_k, pth, pu1
@@ -520,7 +521,7 @@ contains
     wscale = min(wscale, ust*16.0_kind_phys)
     wscale = max(wscale, ust/5.0_kind_phys )
 
-    pu1 = pu(delxy,hpbl)
+    pu1 = mynn_pu(delxy,hpbl)
     if ((sfcflg .and. sflux .gt. 0.0) .and. (hpbl .gt. 0)) then
       ! nonlocal momentum flux based on Brown and Grant (1997); wscale = 0 only
       ! when ust = 0, i.e. without surface stress
@@ -581,7 +582,7 @@ contains
       hfxpbl   = amf3+bmf3
       ! the partition function multiplies the whole nonlocal flux once,
       ! entrainment part included
-      pth1     = pthnl(delxy,hpbl)
+      pth1     = mynn_pthnl(delxy,hpbl)
 
       do k = 1, nz
         zfacmf(k) = max((zq(k)/hpbl),zfmin)

@@ -20,7 +20,7 @@
 module module_bl_mynnedmf_3dtke
 
   use module_bl_mynnedmf_common, only: kind_phys,grav,karman,zero,&
-       onethird,p5,one,two
+       p333,p5,one,two
 
   implicit none
   private
@@ -396,7 +396,7 @@ contains
     do k = 1, nz
       if (dthrdn(k) .gt. 0.0) then
         n2     = gtr*dthrdn(k)
-        qcv    = (gtr*max(sflux,zero)*elt)**onethird
+        qcv    = (gtr*max(sflux,zero)*elt)**p333
         elb(k) = qtke(k)/sqrt(n2)*(alp2 + alp3*sqrt(qcv/(elt*sqrt(n2))))
         elf(k) = alp2*qtke(k)/sqrt(n2)
       else

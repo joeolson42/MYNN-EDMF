@@ -895,9 +895,9 @@ module module_bl_mynnedmf_tests
         if (maxval(abs(d - x)) > 1.0e-10) error stop 'mynn_3dtke_test: tridiag failed'
 
         ! LES limit: no nonlocal or mesoscale weighting at dx <= 100 m
-        if (pu(100.,1000.) /= 0. .or. pthl(100.,1000.) /= 0. .or. pthnl(100.,1000.) /= 0.) &
+        if (mynn_pu(100.,1000.) /= 0. .or. mynn_pthl(100.,1000.) /= 0. .or. mynn_pthnl(100.,1000.) /= 0.) &
           error stop 'mynn_3dtke_test: LES limit of partition functions'
-        if (pu(1.e5,1000.) < 0.99) error stop 'mynn_3dtke_test: mesoscale limit of pu'
+        if (mynn_pu(1.e5,1000.) < 0.99) error stop 'mynn_3dtke_test: mesoscale limit of pu'
 
         ! convective boundary layer: 1 km mixed layer capped by a 5 K/km inversion
         do k = 1, nz
@@ -914,11 +914,11 @@ module module_bl_mynnedmf_tests
         call mynn_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
                                nlflux, gamu, gamv, hpbl, kpbl)
         if (hpbl < 900. .or. hpbl > 1200.) error stop 'mynn_3dtke_test: PBL height'
-        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl:) /= 0.)) stop 'mynn_3dtke_test: nonlocal flux'
+        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl+1:) /= 0.)) error stop 'mynn_3dtke_test: nonlocal flux'
         if (gamu >= 0. .or. gamv /= 0.) error stop 'mynn_3dtke_test: nonlocal momentum'
         call mynn_free_atmos_length(nz, dzw, tke, th, elmin)
         call mynn_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)
-        if (any(dlk <= 0.) .or. any(elmin <= 0.)) stop 'mynn_3dtke_test: length scales'
+        if (any(dlk <= 0.) .or. any(elmin <= 0.)) error stop 'mynn_3dtke_test: length scales'
 
         ! MYNN horizontal K is clipped by the explicit stability bound only
         call mynn_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)

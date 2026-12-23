@@ -1932,7 +1932,7 @@ contains
            alp3z  = cpblh * alp3
 
            !   **  Length scale limited by the buoyancy effect  **
-           bv     = sqrt(gtr * max(0.0005_kind_phys, dtv(k))) 
+           bv     = sqrt(gtr * max(0.0001_kind_phys, dtv(k))) 
            elb_mf = alp6*qkw_mf/bv
            elb_mf = elb_mf / (one + (elb_mf/100._kind_phys))
            elb    = alp2*(max(qkw(k),qkw_elb_min))/bv    &
@@ -2054,8 +2054,8 @@ contains
               elb = MIN(MAX(alp5*qkw(k), alp6*qkw_mf)/bv, zwk)
 
               !tau_cloud = MIN(MAX(0.5*pblh/((gtr*pblh*MAX(vflx,1.0e-4))**p333),30.),150.)
-              wstar = 1.25*(gtr*pblh*MAX(vflx,1.0e-4))**p333
-              tau_cloud = MIN(MAX(ctau * wstar/grav, 30.), 150.)
+              wstar = 1.25_kind_phys*(gtr*pblh*MAX(vflx,1.0e-4_kind_phys))**p333
+              tau_cloud = MIN(MAX(ctau * wstar/grav, 30._kind_phys), 150._kind_phys)
               !minimize influence of surface heat flux on tau far away from the PBLH.
               wt=p5*TANH((zwk - (pblh2+h1))/h2) + p5
               tau_cloud = tau_cloud*(1.-wt) + fifty*wt
@@ -2081,20 +2081,20 @@ contains
               ! by pblh, and zero is replaced by 1.0e-4 to
               ! prevent division by zero.
               !tau_cloud = MIN(MAX(0.5*pblh/((gtr*pblh*MAX(vflx,1.0e-4))**p333),50.),150.)
-              wstar     = 1.25*(gtr*pblh*MAX(vflx,1.0e-4))**p333
-              tau_cloud = MIN(MAX(ctau * wstar/grav, fifty), 200.)
+              wstar     = 1.25_kind_phys*(gtr*pblh*MAX(vflx,1.0e-4_kind_phys))**p333
+              tau_cloud = MIN(MAX(ctau * wstar/grav, fifty), 200._kind_phys)
               !minimize influence of surface heat flux on tau far away from the PBLH.
               wt        = p5*TANH((zwk - (pblh2+h1))/h2) + p5
               !tau_cloud = tau_cloud*(1.-wt) + 50.*wt
               tau_cloud = tau_cloud*(one-wt) + MAX(hundred,dzk*p25)*wt
 
-              elb       = MIN(tau_cloud*SQRT(MIN(qtke(k),40.)), zwk)
+              elb       = MIN(tau_cloud*SQRT(MIN(qtke(k),40._kind_phys)), zwk)
               !elf = elb
               elf       = elb !/(1. + (elb/800.))  !bound free-atmos mixing length to < 800 m.
               elb_mf    = elb
          END IF
-         elf    = elf/(one + (elf/800.))  !bound free-atmos mixing length to < 800 m.
-         elb_mf = MAX(elb_mf, 0.01) !to avoid divide-by-zero below
+         elf    = elf/(one + (elf/800._kind_phys))  !bound free-atmos mixing length to < 800 m.
+         elb_mf = MAX(elb_mf, 0.01_kind_phys) !to avoid divide-by-zero below
 
          !   **  Length scale in the surface layer  **
          IF ( rmol .GT. 0.0 ) THEN
@@ -2113,9 +2113,11 @@ contains
 
     END SELECT
 
-    ! include scale-awareness. limit el to be < 0.25*dz)
+    ! include scale-awareness. limit el to be < 0.5*(grid size))
     DO k = kts+1,kte
-       el_les = p25*p5*( dz(k)+dz(k-1) )
+       el_les = p5*( dz(k)*dz(k-1)*dx )**p333
+       bv     = sqrt(gtr * max(0.0001_kind_phys, dtv(k)))
+       el_les = min(el_les, 0.76_kind_phys*qkw(k)/bv)
        el(k)  = el(k)*Psig_bl + (one-Psig_bl)*min(el_les,el(k))
     ENDDO
       
@@ -3060,12 +3062,12 @@ contains
 !     SUBROUTINE  mym_predict:
 !
 !     Input variables:    see subroutine mym_initialize and turbulence
-!       qke(nx,nz,ny) : qke at (n)th time level
-!       tsq, ...cov     : ditto
+!       qke             : qke at (n)th time level
+!       tsq, qsq, cov   : variance of T, ql, and their covariance at (n)th time level
 !
 !     Output variables:
-!       qke(nx,nz,ny) : qke at (n+1)th time level
-!       tsq, ...cov     : ditto
+!       qke             : qke at (n+1)th time level
+!       tsq, ...cov     : variance of T, ql, and their covariance at (n+1)th time level
 !
 !     Work arrays:
 !       qkw(nx,nz,ny)   : q at the center of the grid boxes        (m/s)
@@ -3091,13 +3093,9 @@ contains
 !                        + dt/2*( Dv{n}   - Av{n}   - F*Q{n}   ),    (4)
 !       where Q on the left-hand side is at (n+1)th time level.
 !
-!       In this subroutine, a(k), b(k) and c(k) are obtained from
-!       subprogram coefvu and are passed to subprogram tinteg via
-!       common. 1/2*F and P-1/2*F*Q are stored in bp and rp,
-!       respectively. Subprogram tinteg solves Eq.(4).
-!
-!       Modify this subroutine according to your numerical integration
-!       scheme (program).
+!       In this subroutine, a(k), b(k) and c(k) are assembled below and
+!       passed into the tridiagonal solver. 1/2*F and P-1/2*F*Q are
+!       stored in bp and rp, respectively.
 !
 !-------------------------------------------------------------------
 !>\ingroup gsd_mynn_edmf
@@ -3241,10 +3239,8 @@ if (bl_mynn_3dtke > 0) then
    !qke dissipation coefficient is diss_les*sqrt(qke/2) and sources are doubled.
    DO k = kts,kte-1
       bp(k) = psig_bl*bp(k) + (one-psig_bl)*diss_les(k)*qkw(k)*sqrt(p5)
-      !Claude suggested this:
-      !rp(k) = rp(k) + two*min(two*src3d(k), one)
-      !but, assuming the deformation terms comes in as TKE, not QKE, then only multiply by 2 one time
-      rp(k) = rp(k) + two*min(src3d(k), one)
+      rp(k) = rp(k) + two*min(two*src3d(k), one)
+      !rp(k) = rp(k) + two*min(src3d(k), one)
    ENDDO
    !pdk(kts) was reset above to match the surface-layer similarity production,
    !which cancels the horizontal deformation production at kts+1, so add it back.
@@ -8545,7 +8541,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
        &            psig_bl,dfm,dfh,dfq,pdk,dku3d_h,dku3d_e,diss_les, &
        &            pdkh_sfc,tke_budget,qSHEAR1,qBUOY1)
 
-    use module_bl_mynnedmf_common, only: gtr,zero,one,two,three,p5,kind_phys
+    use module_bl_mynnedmf_common, only: gtr,zero,one,two,three,p333,p5,kind_phys
 
     integer,         intent(in)  :: kts,kte,tke_budget
     real(kind_phys), intent(in)  :: dx,psig_bl
@@ -8576,7 +8572,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
        bvf2  = gtr*(thlv(k)-thlv(k-1))/dzk         !N**2
        gmv   = ((u(k)-u(k-1))**2 + (v(k)-v(k-1))**2)/dzk**2  !vertical shear**2
        def2i = max(p5*(def2(k)+def2(k-1)), zero)   !horizontal deformation**2
-       delta = (dx*dx*dzk)**(one/3._kind_phys)     !LES filter width
+       delta = (dx*dx*dzk)**p333                   !LES filter width
 
        !LES mixing length (Deardorff 1980)
        if (bvf2 > zero) then
@@ -8609,7 +8605,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
        !blend vertical diffusivities (dfm, dfh, dfq are K/dz)
        dfm(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfm(k)
        dfh(k) = (one-psig_bl)*kh_les/dzk + psig_bl*dfh(k)
-       dfq(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfq(k)*three
+       dfq(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfq(k)
 
        !TKE production: blend the MYNN production with the LES shear and
        !buoyancy production, then add production from horizontal deformation.

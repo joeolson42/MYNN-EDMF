@@ -8458,7 +8458,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,psig_bl,psig_shcu,psig_3dtke)
     ! psig_shcu    controls the nonlocal (mass flux) mixing
     ! psig_3dtke   blends the 1d and 3d schemes
 
-  use module_bl_mynnedmf_common, only: zero,one,ten,kind_phys
+  use module_bl_mynnedmf_common, only: zero,p5,one,ten,kind_phys
   
     real(kind_phys), intent(in)  :: dx,pblh
     real(kind_phys), intent(out) :: psig_bl,psig_shcu,psig_3dtke

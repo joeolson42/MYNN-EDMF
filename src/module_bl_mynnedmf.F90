@@ -286,7 +286,7 @@ contains
  integer,         intent(in)    :: i,j
  integer,         intent(inout) :: kpbl
 !local
- real(kind_phys) :: psig_bl,psig_shcu,rmol,rmolh
+ real(kind_phys) :: psig_bl,psig_shcu,psig_3dtke,rmol,rmolh
  real(kind_phys) :: qflx_up,qflx_dn
  integer :: imd,jmd
  integer :: k,kproblem
@@ -564,8 +564,8 @@ contains
        call get_pblh(kts,kte,pblh,thv1,qke1,ust,zw1,dz1,xland,kpbl)
              
 !>  - Call scale_aware() to calculate similarity functions for scale-adaptive control
-!! (\f$P_{\sigma-PBL}\f$ and \f$P_{\sigma-shcu}\f$).
-       call scale_aware(dx,pblh,psig_bl,psig_shcu)
+!! (\f$P_{\sigma-PBL}\f$ , \f$P_{\sigma-shcu}\f$ and \f$P_{\sigma-3dtke}\f$).
+       call scale_aware(dx,pblh,psig_bl,psig_shcu,psig_3dtke)
 
        ! DH* CHECK IF WE CAN DO WITHOUT CALLING THIS ROUTINE FOR RESTARTS
 !>  - Call mym_initialize() to initializes the mixing length, TKE, \f$\theta^{'2}\f$,
@@ -706,10 +706,10 @@ contains
     call get_pblh(kts,kte,pblh,thv1,qke1,ust,zw1,dz1,xland,kpbl)
 
 !>  - Call scale_aware() to calculate the similarity functions,
-!! \f$P_{\sigma-PBL}\f$ and \f$P_{\sigma-shcu}\f$, to control 
-!! the scale-adaptive behaviour for the local and nonlocal 
+!! \f$P_{\sigma-PBL}\f$ , \f$P_{\sigma-shcu}\f$, and  \f$P_{\sigma-3dtke}\f$ 
+!! to control the scale-adaptive behavior for the local and nonlocal 
 !! components, respectively.
-    call scale_aware(dx,pblh,psig_bl,psig_shcu)
+    call scale_aware(dx,pblh,psig_bl,psig_shcu,psig_3dtke)
 
 !>  - For bl_mynn_3dtke = 1, we need some array initialized
     diss_les1 = zero
@@ -951,9 +951,9 @@ contains
 !! eddy diffusivities with LES diffusivities, add TKE production from the
 !! horizontal deformation, and compute the horizontal eddy diffusivities.
     if (bl_mynn_3dtke > 0) then
-       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thlv1,qke1,def2_1,    &
-            &psig_bl,dfm1,dfh1,dfq1,pdk1,dku3d_h1,dku3d_e1,diss_les1, &
-            &pdkh_sfc,tke_budget,qSHEAR1,qBUOY1                       )
+       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thlv1,qke1,def2_1,       &
+            &psig_3dtke,dfm1,dfh1,dfq1,pdk1,dku3d_h1,dku3d_e1,diss_les1, &
+            &pdkh_sfc,tke_budget,qSHEAR1,qBUOY1                          )
     endif
 
 !>  - Call mym_predict() to solve TKE and 
@@ -2113,12 +2113,14 @@ contains
 
     END SELECT
 
-    ! include scale-awareness. limit el to be < 0.5*(grid size))
+    ! include scale-awareness with LES mixing length similar to Deardorff (1980)
     DO k = kts+1,kte
-       el_les = p5*( dz(k)*dz(k-1)*dx )**p333
+       el_les = p5*(p5*(dz(k)*dz(k-1))*dx*dx)**p333
+       els    = karman*zw(k)
+       el_les = sqrt( els**2/(one + (els**2/el_les**2) ))
        bv     = sqrt(gtr * max(0.0001_kind_phys, dtv(k)))
        el_les = min(el_les, 0.76_kind_phys*qkw(k)/bv)
-       el(k)  = el(k)*Psig_bl + (one-Psig_bl)*min(el_les,el(k))
+       el(k)  = el(k)*Psig_bl + (one-Psig_bl)*el_les
     ENDDO
       
 #ifdef HARDCODE_VERTICAL
@@ -8444,27 +8446,28 @@ subroutine ddmp_mf(kts,kte,dt,dx,zw,dz,p,delp,       &
 end subroutine ddmp_mf
 !=============================================================== 
 
-SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
+SUBROUTINE SCALE_AWARE(dx,pblh,psig_bl,psig_shcu,psig_3dtke)
 
     !---------------------------------------------------------------
     !             NOTES ON SCALE-AWARE FORMULATION
     !
-    !     scale-aware factor (Psig) here, taken from Honnert et al. (2011,
+    !     scale-aware factor (Psig_*), similar to that of Honnert et al. (2011,
     !     JAS) and/or from Hyeyum Hailey Shin and Song-You Hong (2013, JAS)
     !
-    ! Psig_bl tapers local mixing
-    ! Psig_shcu tapers nonlocal mixing
+    ! psig_bl      controls the local (eddy diffusivity) mixing
+    ! psig_shcu    controls the nonlocal (mass flux) mixing
+    ! psig_3dtke   blends the 1d and 3d schemes
 
   use module_bl_mynnedmf_common, only: zero,one,ten,kind_phys
   
     real(kind_phys), intent(in)  :: dx,pblh
-    real(kind_phys), intent(out) :: Psig_bl,Psig_shcu
+    real(kind_phys), intent(out) :: psig_bl,psig_shcu,psig_3dtke
     real(kind_phys)              :: dxdh,pblh2
 
     Psig_bl=one
     Psig_shcu=one
     !limit incoming pblh to be between 100 and 2000 m.
-    pblh2=min(1000._kind_phys, max(100._kind_phys, pblh))
+    pblh2=min(2000._kind_phys, max(100._kind_phys, pblh))
     dxdh=max(dx,one)/pblh2
     ! Honnert et al. 2011, TKE in PBL  *** original form used until 201605
     !Psig_bl= ((dxdh**2) + 0.07*(dxdh**0.667))/((dxdh**2) + &
@@ -8473,12 +8476,18 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
     !Psig_bl= ((dxdh**2) + (4./21.)*(dxdh**0.667))/((dxdh**2) + &
      !        (3./20.)*(dxdh**0.67) + (7./21.))
     ! New form to preseve parameterized mixing - only down 5% at dx = 750 m
-    Psig_bl= ((dxdh**2) + 0.106_kind_phys*(dxdh**0.667_kind_phys))/((dxdh**2) + &
-         0.066_kind_phys*(dxdh**0.667_kind_phys) + 0.071_kind_phys)
+    !Psig_bl= ((dxdh**2) + 0.106_kind_phys*(dxdh**0.667_kind_phys))/((dxdh**2) + &
+    !     0.066_kind_phys*(dxdh**0.667_kind_phys) + 0.071_kind_phys)
 
-    !Remember that these functions should be very liberal (allowing nonlocal fluxes)
-    !because the mass-flux components have their own internal scale-adaptive design.
-    dxdh=MAX(2.5_kind_phys*dx,ten)/pblh2
+    psig_bl   = 0.28_kind_phys*(dxdh**2 + 1.59_kind_phys *dxdh**p5 -1.05_kind_phys )/  &
+                               (dxdh**2 + 0.153_kind_phys*dxdh**p5 +0.278_kind_phys) + (one-0.28)
+
+    psig_3dtke= 0.28_kind_phys*(dxdh**2 + 0.99_kind_phys *dxdh**p5 -1.13_kind_phys )/  &
+                               (dxdh**2 + 0.153_kind_phys*dxdh**p5 +0.278_kind_phys) + (one-0.28)
+
+    !Remember that the nonlocal functions should be very liberal (allowing nonlocal fluxes)
+    !because the mass-flux components already have their own internal scale-adaptive design.
+    dxdh=max(2.5_kind_phys*dx,ten)/pblh2
     ! Honnert et al. 2011, TKE in entrainment layer *** original form used until 201605
     !Psig_shcu= ((dxdh**2) + (4./21.)*(dxdh**0.667))/((dxdh**2) + &
     !         (3./20.)*(dxdh**0.67) + (7./21.))
@@ -8505,7 +8514,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
     !Psig_shcu= ((dxdh**2) + 0.070*(dxdh**0.667))/((dxdh**2)
     !+0.142*(dxdh**0.667) + 0.071)
     ! Hyeyum Hailey Shin and Song-You Hong 2013, TKE in entrainment zone  *** switch to this form 201605
-    Psig_shcu= ((dxdh**2) + 0.145_kind_phys*(dxdh**0.667_kind_phys))/((dxdh**2) + &
+    psig_shcu= ((dxdh**2) + 0.145_kind_phys*(dxdh**0.667_kind_phys))/((dxdh**2) + &
          0.172_kind_phys*(dxdh**0.667_kind_phys) + 0.170_kind_phys)
 
     ! Hyeyum Hailey Shin and Song-You Hong 2013, w'theta' in PBL
@@ -8516,11 +8525,10 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
 
     !print*,"in scale_aware; dx, dxdh, Psig(i)=",dx,dxdh,Psig(i)
     !If(Psig_bl(i) < 0.0 .OR. Psig(i) > 1.)print*,"dx, dxdh, Psig(i)=",dx,dxdh,Psig_bl(i) 
-    If(Psig_bl > one) Psig_bl=one
-    If(Psig_bl < zero) Psig_bl=zero
 
-    If(Psig_shcu > one) Psig_shcu=one
-    If(Psig_shcu < zero) Psig_shcu=zero
+    psig_bl    = min(one, max(zero, psig_bl))
+    psig_shcu  = min(one, max(zero, psig_shcu))
+    psig_3dtke = min(one, max(zero, psig_3dtke))
 
   END SUBROUTINE SCALE_AWARE
 
